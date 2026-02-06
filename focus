@@ -346,6 +346,124 @@ def export_daily(date_str: Optional[str] = None, format_type: str = "markdown"):
         print()
 
 
+def export_daily(date_str: Optional[str] = None, format_type: str = "markdown"):
+    """Export sessions as a daily log."""
+    sessions = load_sessions()
+    
+    if date_str:
+        try:
+            target_date = datetime.strptime(date_str, '%Y-%m-%d').date()
+        except ValueError:
+            print(f"Invalid date format. Use YYYY-MM-DD.")
+            return
+    else:
+        target_date = datetime.now().date()
+    
+    day_sessions = [
+        s for s in sessions 
+        if datetime.fromisoformat(s['start']).date() == target_date
+    ]
+    
+    if not day_sessions:
+        print(f"\nNo sessions found for {target_date}\n")
+        return
+    
+    completed = [s for s in day_sessions if s['completed']]
+    total_minutes = sum(s['duration_minutes'] for s in completed)
+    
+    if format_type == "markdown":
+        print(f"\n## Focus Log - {target_date.strftime('%Y-%m-%d (%A)')}\n")
+        print(f"**Total Focus Time:** {format_duration(total_minutes * 60)}  ")
+        print(f"**Sessions Completed:** {len(completed)}\n")
+        
+        print("### Sessions\n")
+        for s in day_sessions:
+            status = "✅" if s['completed'] else "⏹️"
+            start = datetime.fromisoformat(s['start']).strftime('%H:%M')
+            tags = f" `{'` `'.join(s['tags'])}`" if s['tags'] else ""
+            print(f"- {status} **{s['description']}**{tags}")
+            print(f"  - Time: {start} ({s['duration_minutes']} minutes)")
+            if s['notes']:
+                print(f"  - Notes: {s['notes']}")
+        print()
+    else:
+        # Simple text format
+        print(f"\nFocus Log - {target_date}")
+        print("=" * 40)
+        for s in day_sessions:
+            status = "[DONE]" if s['completed'] else "[INTERRUPTED]"
+            print(f"{status} {s['description']} ({s['duration_minutes']}m)")
+        print()
+
+
+def export_weekly(week_offset: int = 0, format_type: str = "markdown"):
+    """Export a weekly summary."""
+    sessions = load_sessions()
+    
+    # Calculate week range
+    today = datetime.now().date()
+    start_of_week = today - timedelta(days=today.weekday()) - timedelta(weeks=week_offset)
+    end_of_week = start_of_week + timedelta(days=6)
+    
+    # Filter sessions for this week
+    week_sessions = [
+        s for s in sessions 
+        if start_of_week <= datetime.fromisoformat(s['start']).date() <= end_of_week
+    ]
+    
+    if not week_sessions:
+        print(f"\nNo sessions found for week of {start_of_week}\n")
+        return
+    
+    completed = [s for s in week_sessions if s['completed']]
+    total_minutes = sum(s['duration_minutes'] for s in completed)
+    
+    # Calculate daily totals
+    daily_totals = {}
+    for s in completed:
+        date = datetime.fromisoformat(s['start']).date()
+        daily_totals[date] = daily_totals.get(date, 0) + s['duration_minutes']
+    
+    # Tag statistics for the week
+    tag_minutes = {}
+    for s in completed:
+        for tag in s['tags']:
+            tag_minutes[tag] = tag_minutes.get(tag, 0) + s['duration_minutes']
+    
+    if format_type == "markdown":
+        week_label = "This Week" if week_offset == 0 else f"Week of {start_of_week}"
+        print(f"\n## Weekly Focus Summary - {week_label}\n")
+        print(f"**Week:** {start_of_week} to {end_of_week}  ")
+        print(f"**Total Focus Time:** {format_duration(total_minutes * 60)}  ")
+        print(f"**Sessions Completed:** {len(completed)}\n")
+        
+        print("### Daily Breakdown\n")
+        for i in range(7):
+            date = start_of_week + timedelta(days=i)
+            mins = daily_totals.get(date, 0)
+            bar = "█" * (mins // 15) if mins > 0 else "░"
+            print(f"- **{date.strftime('%a')}:** {format_duration(mins * 60)} {bar}")
+        
+        print("\n### By Tag\n")
+        for tag, mins in sorted(tag_minutes.items(), key=lambda x: x[1], reverse=True):
+            pct = (mins / total_minutes * 100) if total_minutes > 0 else 0
+            print(f"- `#{tag}`: {format_duration(mins * 60)} ({pct:.1f}%)")
+        
+        print("\n### Sessions\n")
+        for s in week_sessions:
+            status = "✅" if s['completed'] else "⏹️"
+            date = datetime.fromisoformat(s['start']).strftime('%a %H:%M')
+            tags = f" `{'` `'.join(s['tags'])}`" if s['tags'] else ""
+            print(f"- {status} **{s['description']}**{tags}")
+            print(f"  - {date} ({s['duration_minutes']} minutes)")
+        print()
+    else:
+        print(f"\nWeekly Summary: {start_of_week} to {end_of_week}")
+        print("=" * 50)
+        print(f"Total: {format_duration(total_minutes * 60)} across {len(completed)} sessions")
+        print()
+
+
 def show_config():
     """Show current configuration."""
     config = load_config()
@@ -427,8 +545,10 @@ Examples:
     subparsers.add_parser('stats', help='Show overall statistics')
     
     # Export command
-    export_parser = subparsers.add_parser('export', help='Export sessions as daily log')
+    export_parser = subparsers.add_parser('export', help='Export sessions as log')
     export_parser.add_argument('--date', help='Date to export (YYYY-MM-DD, default: today)')
+    export_parser.add_argument('--week', action='store_true', help='Export weekly summary')
+    export_parser.add_argument('--week-offset', type=int, default=0, help='Week offset (0=this week, 1=last week)')
     export_parser.add_argument('--format', choices=['markdown', 'text'], default='markdown',
                                help='Export format')
     
@@ -459,7 +579,10 @@ Examples:
     elif args.command == 'stats':
         show_stats()
     elif args.command == 'export':
-        export_daily(args.date, args.format)
+        if args.week:
+            export_weekly(args.week_offset, args.format)
+        else:
+            export_daily(args.date, args.format)
     elif args.command == 'config':
         if args.config_command == 'show':
             show_config()
