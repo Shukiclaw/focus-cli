@@ -96,6 +96,7 @@ def get_today_sessions(sessions):
 
 def start_session(description: str, tags: list, minutes: int):
     """Start a new focus session."""
+    tags = parse_tags(tags)
     ensure_data_dir()
     sessions = load_sessions()
     
@@ -163,8 +164,18 @@ def start_session(description: str, tags: list, minutes: int):
     print()
 
 
+def parse_tags(tags_input):
+    """Parse tags from input, handling both space and comma separation."""
+    tags = []
+    for tag in tags_input:
+        # Handle comma-separated tags within a single argument
+        tags.extend([t.strip() for t in tag.split(',') if t.strip()])
+    return tags
+
+
 def quick_log(description: str, tags: list, minutes: int):
     """Quickly log a completed session without running the timer."""
+    tags = parse_tags(tags)
     ensure_data_dir()
     sessions = load_sessions()
     
