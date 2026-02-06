@@ -346,6 +346,44 @@ def export_daily(date_str: Optional[str] = None, format_type: str = "markdown"):
         print()
 
 
+def show_config():
+    """Show current configuration."""
+    config = load_config()
+    print("\n⚙️  Current Configuration")
+    print("=" * 40)
+    print(f"   Default session duration: {config.get('session_minutes', DEFAULT_SESSION_MINUTES)} minutes")
+    print(f"   Default break duration: {config.get('break_minutes', DEFAULT_BREAK_MINUTES)} minutes")
+    print(f"   Sound enabled: {config.get('sound_enabled', True)}")
+    print(f"   Default tags: {', '.join(config.get('default_tags', [])) or 'none'}")
+    print(f"\n   Config file: {CONFIG_FILE}")
+    print()
+
+
+def set_config(key: str, value):
+    """Set a configuration value."""
+    config = load_config()
+    
+    if key == 'session_minutes':
+        config['session_minutes'] = int(value)
+        print(f"✅ Default session duration set to {value} minutes")
+    elif key == 'break_minutes':
+        config['break_minutes'] = int(value)
+        print(f"✅ Default break duration set to {value} minutes")
+    elif key == 'sound_enabled':
+        config['sound_enabled'] = value.lower() in ('true', 'yes', '1', 'on')
+        print(f"✅ Sound enabled set to {config['sound_enabled']}")
+    elif key == 'default_tags':
+        tags = [t.strip() for t in value.split(',') if t.strip()]
+        config['default_tags'] = tags
+        print(f"✅ Default tags set to: {', '.join(tags)}")
+    else:
+        print(f"❌ Unknown config key: {key}")
+        print("Valid keys: session_minutes, break_minutes, sound_enabled, default_tags")
+        return
+    
+    save_config(config)
+
+
 def main():
     parser = argparse.ArgumentParser(
         description="focus - Track your focused work sessions",
@@ -364,11 +402,13 @@ Examples:
     subparsers = parser.add_subparsers(dest='command', help='Available commands')
     
     # Start command
+    config = load_config()
+    default_mins = config.get('session_minutes', DEFAULT_SESSION_MINUTES)
     start_parser = subparsers.add_parser('start', help='Start a focus session with timer')
     start_parser.add_argument('description', help='What are you working on?')
     start_parser.add_argument('-t', '--tags', nargs='+', default=[], help='Tags for categorization')
-    start_parser.add_argument('-m', '--minutes', type=int, default=DEFAULT_SESSION_MINUTES, 
-                              help=f'Session duration in minutes (default: {DEFAULT_SESSION_MINUTES})')
+    start_parser.add_argument('-m', '--minutes', type=int, default=default_mins, 
+                              help=f'Session duration in minutes (default: {default_mins})')
     
     # Log command
     log_parser = subparsers.add_parser('log', help='Quickly log a completed session')
@@ -392,6 +432,17 @@ Examples:
     export_parser.add_argument('--format', choices=['markdown', 'text'], default='markdown',
                                help='Export format')
     
+    # Config command
+    config_parser = subparsers.add_parser('config', help='Manage configuration')
+    config_subparsers = config_parser.add_subparsers(dest='config_command')
+    
+    config_show = config_subparsers.add_parser('show', help='Show current configuration')
+    
+    config_set = config_subparsers.add_parser('set', help='Set a configuration value')
+    config_set.add_argument('key', choices=['session_minutes', 'break_minutes', 'sound_enabled', 'default_tags'],
+                           help='Configuration key to set')
+    config_set.add_argument('value', help='Value to set')
+    
     # Version
     parser.add_argument('--version', action='version', version=f'%(prog)s {__version__}')
     
@@ -409,6 +460,21 @@ Examples:
         show_stats()
     elif args.command == 'export':
         export_daily(args.date, args.format)
+    elif args.command == 'config':
+        if args.config_command == 'show':
+            show_config()
+        elif args.config_command == 'set':
+            set_config(args.key, args.value)
+        else:
+            print("\nUsage: focus config {show,set}")
+            print("  focus config show          Show current configuration")
+            print("  focus config set KEY VALUE Set configuration value")
+            print("\nAvailable keys:")
+            print("  session_minutes  Default session duration (minutes)")
+            print("  break_minutes    Default break duration (minutes)")
+            print("  sound_enabled    Enable/disable sound (true/false)")
+            print("  default_tags     Default tags for sessions (comma-separated)")
+            print()
     else:
         parser.print_help()
 
