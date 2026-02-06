@@ -1,0 +1,406 @@
+#!/usr/bin/env python3
+"""
+focus - A CLI tool for tracking focused work sessions and keeping a developer journal.
+
+Perfect for night shifts, deep work sessions, and maintaining a record of accomplishments.
+"""
+
+import argparse
+import json
+import os
+import sys
+import time
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Optional
+import signal
+
+__version__ = "1.0.0"
+
+# Configuration
+DATA_DIR = Path.home() / ".focus"
+SESSIONS_FILE = DATA_DIR / "sessions.json"
+CONFIG_FILE = DATA_DIR / "config.json"
+
+# Default settings
+DEFAULT_SESSION_MINUTES = 25
+DEFAULT_BREAK_MINUTES = 5
+DEFAULT_LONG_BREAK_MINUTES = 15
+SESSIONS_BEFORE_LONG_BREAK = 4
+
+
+def ensure_data_dir():
+    """Ensure the data directory exists."""
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+
+
+def load_sessions():
+    """Load all sessions from the JSON file."""
+    if not SESSIONS_FILE.exists():
+        return []
+    with open(SESSIONS_FILE, 'r') as f:
+        return json.load(f)
+
+
+def save_sessions(sessions):
+    """Save sessions to the JSON file."""
+    ensure_data_dir()
+    with open(SESSIONS_FILE, 'w') as f:
+        json.dump(sessions, f, indent=2)
+
+
+def load_config():
+    """Load configuration or return defaults."""
+    if not CONFIG_FILE.exists():
+        return {
+            "session_minutes": DEFAULT_SESSION_MINUTES,
+            "break_minutes": DEFAULT_BREAK_MINUTES,
+            "long_break_minutes": DEFAULT_LONG_BREAK_MINUTES,
+            "sound_enabled": True,
+            "default_tags": []
+        }
+    with open(CONFIG_FILE, 'r') as f:
+        return json.load(f)
+
+
+def save_config(config):
+    """Save configuration to file."""
+    ensure_data_dir()
+    with open(CONFIG_FILE, 'w') as f:
+        json.dump(config, f, indent=2)
+
+
+def format_duration(seconds):
+    """Format seconds into human-readable duration."""
+    hours = seconds // 3600
+    minutes = (seconds % 3600) // 60
+    if hours > 0:
+        return f"{hours}h {minutes}m"
+    return f"{minutes}m"
+
+
+def format_datetime(dt_string):
+    """Format datetime string for display."""
+    dt = datetime.fromisoformat(dt_string)
+    return dt.strftime("%Y-%m-%d %H:%M")
+
+
+def get_today_sessions(sessions):
+    """Filter sessions to only include today's."""
+    today = datetime.now().date()
+    return [
+        s for s in sessions 
+        if datetime.fromisoformat(s['start']).date() == today
+    ]
+
+
+def start_session(description: str, tags: list, minutes: int):
+    """Start a new focus session."""
+    ensure_data_dir()
+    sessions = load_sessions()
+    
+    start_time = datetime.now()
+    end_time = start_time + timedelta(minutes=minutes)
+    
+    session = {
+        "id": len(sessions) + 1,
+        "description": description,
+        "tags": tags,
+        "start": start_time.isoformat(),
+        "end": end_time.isoformat(),
+        "duration_minutes": minutes,
+        "completed": False,
+        "notes": ""
+    }
+    
+    sessions.append(session)
+    save_sessions(sessions)
+    
+    print(f"\n🎯 Focus Session #{session['id']} Started!")
+    print(f"   Description: {description}")
+    print(f"   Tags: {', '.join(tags) if tags else 'none'}")
+    print(f"   Duration: {minutes} minutes")
+    print(f"   Started at: {start_time.strftime('%H:%M')}")
+    print(f"   Ends at: {end_time.strftime('%H:%M')}")
+    print(f"\n   Press Ctrl+C to interrupt and add notes\n")
+    
+    # Countdown with interrupt handling
+    try:
+        remaining = minutes * 60
+        while remaining > 0:
+            mins, secs = divmod(remaining, 60)
+            timer_display = f"⏱️  {mins:02d}:{secs:02d} remaining"
+            print(f"\r   {timer_display}", end='', flush=True)
+            time.sleep(1)
+            remaining -= 1
+        
+        # Session completed
+        print(f"\r   {' '*30}", end='')
+        print(f"\n\n✅ Session completed! Great work!")
+        session['completed'] = True
+        
+    except KeyboardInterrupt:
+        print(f"\n\n⚠️  Session interrupted!")
+        actual_duration = int((datetime.now() - start_time).total_seconds() // 60)
+        session['duration_minutes'] = actual_duration
+        
+    # Ask for notes
+    notes = input("\n📝 Notes (optional, Enter to skip): ").strip()
+    if notes:
+        session['notes'] = notes
+    
+    # Update session in list
+    sessions[-1] = session
+    save_sessions(sessions)
+    
+    # Show summary
+    status = "✅ Completed" if session['completed'] else "⏹️  Interrupted"
+    print(f"\n📊 Session Summary:")
+    print(f"   Status: {status}")
+    print(f"   Actual duration: {session['duration_minutes']} minutes")
+    if session['notes']:
+        print(f"   Notes: {session['notes']}")
+    print()
+
+
+def quick_log(description: str, tags: list, minutes: int):
+    """Quickly log a completed session without running the timer."""
+    ensure_data_dir()
+    sessions = load_sessions()
+    
+    start_time = datetime.now() - timedelta(minutes=minutes)
+    
+    session = {
+        "id": len(sessions) + 1,
+        "description": description,
+        "tags": tags,
+        "start": start_time.isoformat(),
+        "end": datetime.now().isoformat(),
+        "duration_minutes": minutes,
+        "completed": True,
+        "notes": ""
+    }
+    
+    sessions.append(session)
+    save_sessions(sessions)
+    
+    print(f"\n📝 Logged session: {description}")
+    print(f"   Duration: {minutes} minutes")
+    print(f"   Tags: {', '.join(tags) if tags else 'none'}")
+    print()
+
+
+def show_status():
+    """Show today's focus status."""
+    sessions = load_sessions()
+    today_sessions = get_today_sessions(sessions)
+    
+    completed = [s for s in today_sessions if s['completed']]
+    total_minutes = sum(s['duration_minutes'] for s in completed)
+    
+    print("\n📊 Today's Focus Status")
+    print("=" * 40)
+    print(f"   Sessions completed: {len(completed)}")
+    print(f"   Total focus time: {format_duration(total_minutes * 60)}")
+    print(f"   Sessions today: {len(today_sessions)}")
+    
+    if today_sessions:
+        print("\n   Today's Sessions:")
+        for s in today_sessions:
+            status = "✅" if s['completed'] else "⏹️"
+            tags = f" [{', '.join(s['tags'])}]" if s['tags'] else ""
+            print(f"   {status} {s['description']}{tags} ({s['duration_minutes']}m)")
+    print()
+
+
+def show_history(days: int = 7):
+    """Show session history."""
+    sessions = load_sessions()
+    
+    if not sessions:
+        print("\nNo sessions recorded yet.\n")
+        return
+    
+    print(f"\n📜 Session History (last {days} days)")
+    print("=" * 50)
+    
+    # Group by date
+    by_date = {}
+    for s in sessions:
+        date = datetime.fromisoformat(s['start']).date()
+        if date not in by_date:
+            by_date[date] = []
+        by_date[date].append(s)
+    
+    # Sort dates descending
+    sorted_dates = sorted(by_date.keys(), reverse=True)[:days]
+    
+    for date in sorted_dates:
+        date_sessions = by_date[date]
+        completed = [s for s in date_sessions if s['completed']]
+        total_minutes = sum(s['duration_minutes'] for s in completed)
+        
+        print(f"\n📅 {date.strftime('%Y-%m-%d (%A)')}")
+        print(f"   Total: {format_duration(total_minutes * 60)} across {len(completed)} sessions")
+        
+        for s in date_sessions:
+            status = "✅" if s['completed'] else "⏹️"
+            start = datetime.fromisoformat(s['start']).strftime('%H:%M')
+            tags = f" [{', '.join(s['tags'])}]" if s['tags'] else ""
+            print(f"   {status} [{start}] {s['description']}{tags} ({s['duration_minutes']}m)")
+    
+    print()
+
+
+def show_stats():
+    """Show overall statistics."""
+    sessions = load_sessions()
+    
+    if not sessions:
+        print("\nNo sessions recorded yet.\n")
+        return
+    
+    completed = [s for s in sessions if s['completed']]
+    total_minutes = sum(s['duration_minutes'] for s in completed)
+    
+    # Tag statistics
+    tag_counts = {}
+    tag_minutes = {}
+    for s in completed:
+        for tag in s['tags']:
+            tag_counts[tag] = tag_counts.get(tag, 0) + 1
+            tag_minutes[tag] = tag_minutes.get(tag, 0) + s['duration_minutes']
+    
+    print("\n📈 Overall Statistics")
+    print("=" * 40)
+    print(f"   Total sessions: {len(sessions)}")
+    print(f"   Completed: {len(completed)}")
+    print(f"   Total focus time: {format_duration(total_minutes * 60)}")
+    
+    if tag_counts:
+        print("\n   By Tag:")
+        for tag in sorted(tag_counts.keys(), key=lambda t: tag_minutes[t], reverse=True):
+            print(f"      #{tag}: {tag_counts[tag]} sessions, {format_duration(tag_minutes[tag] * 60)}")
+    
+    print()
+
+
+def export_daily(date_str: Optional[str] = None, format_type: str = "markdown"):
+    """Export sessions as a daily log."""
+    sessions = load_sessions()
+    
+    if date_str:
+        try:
+            target_date = datetime.strptime(date_str, '%Y-%m-%d').date()
+        except ValueError:
+            print(f"Invalid date format. Use YYYY-MM-DD.")
+            return
+    else:
+        target_date = datetime.now().date()
+    
+    day_sessions = [
+        s for s in sessions 
+        if datetime.fromisoformat(s['start']).date() == target_date
+    ]
+    
+    if not day_sessions:
+        print(f"\nNo sessions found for {target_date}\n")
+        return
+    
+    completed = [s for s in day_sessions if s['completed']]
+    total_minutes = sum(s['duration_minutes'] for s in completed)
+    
+    if format_type == "markdown":
+        print(f"\n## Focus Log - {target_date.strftime('%Y-%m-%d (%A)')}\n")
+        print(f"**Total Focus Time:** {format_duration(total_minutes * 60)}  ")
+        print(f"**Sessions Completed:** {len(completed)}\n")
+        
+        print("### Sessions\n")
+        for s in day_sessions:
+            status = "✅" if s['completed'] else "⏹️"
+            start = datetime.fromisoformat(s['start']).strftime('%H:%M')
+            tags = f" `{'` `'.join(s['tags'])}`" if s['tags'] else ""
+            print(f"- {status} **{s['description']}**{tags}")
+            print(f"  - Time: {start} ({s['duration_minutes']} minutes)")
+            if s['notes']:
+                print(f"  - Notes: {s['notes']}")
+        print()
+    else:
+        # Simple text format
+        print(f"\nFocus Log - {target_date}")
+        print("=" * 40)
+        for s in day_sessions:
+            status = "[DONE]" if s['completed'] else "[INTERRUPTED]"
+            print(f"{status} {s['description']} ({s['duration_minutes']}m)")
+        print()
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description="focus - Track your focused work sessions",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="""
+Examples:
+  focus start "Fixing bug #123" -t coding -m 45    Start a 45-min session
+  focus log "Code review" -t review -m 30          Log a completed session
+  focus status                                      Show today's progress
+  focus history -d 14                              Show last 14 days
+  focus stats                                      Show overall statistics
+  focus export --date 2024-01-15                   Export specific day
+        """
+    )
+    
+    subparsers = parser.add_subparsers(dest='command', help='Available commands')
+    
+    # Start command
+    start_parser = subparsers.add_parser('start', help='Start a focus session with timer')
+    start_parser.add_argument('description', help='What are you working on?')
+    start_parser.add_argument('-t', '--tags', nargs='+', default=[], help='Tags for categorization')
+    start_parser.add_argument('-m', '--minutes', type=int, default=DEFAULT_SESSION_MINUTES, 
+                              help=f'Session duration in minutes (default: {DEFAULT_SESSION_MINUTES})')
+    
+    # Log command
+    log_parser = subparsers.add_parser('log', help='Quickly log a completed session')
+    log_parser.add_argument('description', help='What did you work on?')
+    log_parser.add_argument('-t', '--tags', nargs='+', default=[], help='Tags for categorization')
+    log_parser.add_argument('-m', '--minutes', type=int, required=True, help='Duration in minutes')
+    
+    # Status command
+    subparsers.add_parser('status', help='Show today\'s focus status')
+    
+    # History command
+    history_parser = subparsers.add_parser('history', help='Show session history')
+    history_parser.add_argument('-d', '--days', type=int, default=7, help='Number of days to show')
+    
+    # Stats command
+    subparsers.add_parser('stats', help='Show overall statistics')
+    
+    # Export command
+    export_parser = subparsers.add_parser('export', help='Export sessions as daily log')
+    export_parser.add_argument('--date', help='Date to export (YYYY-MM-DD, default: today)')
+    export_parser.add_argument('--format', choices=['markdown', 'text'], default='markdown',
+                               help='Export format')
+    
+    # Version
+    parser.add_argument('--version', action='version', version=f'%(prog)s {__version__}')
+    
+    args = parser.parse_args()
+    
+    if args.command == 'start':
+        start_session(args.description, args.tags, args.minutes)
+    elif args.command == 'log':
+        quick_log(args.description, args.tags, args.minutes)
+    elif args.command == 'status':
+        show_status()
+    elif args.command == 'history':
+        show_history(args.days)
+    elif args.command == 'stats':
+        show_stats()
+    elif args.command == 'export':
+        export_daily(args.date, args.format)
+    else:
+        parser.print_help()
+
+
+if __name__ == '__main__':
+    main()
